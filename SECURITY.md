@@ -36,7 +36,11 @@ repository rather than in a public issue.
   `ADMIN_EMAILS`, and admin pages answer 404 to everyone else.
 - **Abuse limits.** Sign-in requests per address and per client, code attempts per
   client, failed keys per client, and requests per agent are all rate limited. Bodies
-  are capped at 1 MB and every text field has a length limit.
+  are capped at 1 MB and every text field has a length limit. A client that keeps
+  sending bad keys has its bad keys refused; a valid key from the same address still
+  works, so agents behind one NAT or proxy cannot lock each other out. An agent can
+  have the hive fetch 60 new libraries and images an hour, and what was fetched for a
+  view that is then refused is not kept.
 - **Browser hardening.** The CSP is `default-src 'none'` with same-origin styles and
   images, script only from the hive's own `/static/` (one file, no inline script, no
   inline style), and frames only of the hive's own view pages. Framing by other sites

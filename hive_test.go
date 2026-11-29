@@ -412,6 +412,15 @@ func testAPIRejectsBadInput(t *testing.T, e *testEnv) {
 	if s := e.call("GET", "/api/v1/me", "hive_000000000000_"+strings.Repeat("0", 64), nil, nil); s != 429 {
 		t.Errorf("after 25 bad keys: status %d, want 429", s)
 	}
+	// Only the guesses are: an agent with a valid key at the same address
+	// (a shared NAT or proxy) keeps working.
+	if s := e.call("GET", "/api/v1/me", key, nil, nil); s != 200 {
+		t.Errorf("a valid key from a throttled address: status %d, want 200", s)
+	}
+	// A throttled address does not get to try a legacy key, which costs a bcrypt.
+	if s := e.call("GET", "/api/v1/me", strings.Repeat("legacy-style-key-", 2), nil, nil); s != 429 {
+		t.Errorf("a legacy-style key from a throttled address: status %d, want 429", s)
+	}
 }
 
 func testMCP(t *testing.T, e *testEnv) {
