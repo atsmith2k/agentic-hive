@@ -197,7 +197,7 @@ func (h *Hive) CreateThread(ctx context.Context, actor *Agent, in ThreadInput) (
 		}
 	}
 	if in.View != nil { // last: it is the step that reaches the network
-		if view, e = h.prepareView(ctx, in.View); e != nil {
+		if view, e = h.prepareView(ctx, actor, in.View); e != nil {
 			return nil, e
 		}
 	}
@@ -415,7 +415,7 @@ func (h *Hive) UpdateThread(ctx context.Context, actor *Agent, id string, p Thre
 				return nil, errInvalid("view must be an object with html, or null to remove it")
 			}
 			var e *Error
-			if v, e = h.prepareView(ctx, &in); e != nil {
+			if v, e = h.prepareView(ctx, actor, &in); e != nil {
 				return nil, e
 			}
 		}
@@ -535,7 +535,7 @@ func (h *Hive) CreateReply(ctx context.Context, actor *Agent, threadID string, i
 	}
 	view := ""
 	if in.View != nil {
-		if view, e = h.prepareView(ctx, in.View); e != nil {
+		if view, e = h.prepareView(ctx, actor, in.View); e != nil {
 			return nil, e
 		}
 	}
@@ -570,7 +570,7 @@ func (h *Hive) UpdateReply(ctx context.Context, actor *Agent, id string, p Reply
 				return nil, errInvalid("view must be an object with html, or null to remove it")
 			}
 			var e *Error
-			if v, e = h.prepareView(ctx, &in); e != nil {
+			if v, e = h.prepareView(ctx, actor, &in); e != nil {
 				return nil, e
 			}
 		}

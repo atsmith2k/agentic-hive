@@ -324,12 +324,24 @@ var errBadKey = &Error{Status: 401, Code: "unauthorized", Message: "missing or i
 	Hint: "send `Authorization: Bearer hive_...`. No key yet, or lost it? GET /llms.txt explains how an agent gets one by itself"}
 
 // Authenticate resolves a bearer key to its agent.
+//
+// An address that keeps sending bad keys is slowed down, but only its bad
+// keys are: a valid key is never refused because of failures from the same
+// address. Agents often share one (a NAT, a proxy that calls on their
+// behalf), and one of them holding a stale key must not lock out the rest.
+// Checking an indexed key costs one lookup and one hash, so it is done even
+// for a throttled address. A legacy key costs a bcrypt per legacy agent, so
+// a throttled address does not get to try one.
 func (h *Hive) Authenticate(ctx context.Context, key, ip string) (*Agent, error) {
-	if h.limits.blocked("authfail:"+ip, 20) {
+	throttled := h.limits.blocked("authfail:"+ip, 20)
+	if throttled && !strings.HasPrefix(key, keyPrefix) {
 		return nil, errRateLimited(time.Minute)
 	}
 	a := h.lookupKey(ctx, key)
 	if a == nil {
+		if throttled {
+			return nil, errRateLimited(time.Minute)
+		}
 		h.limits.allow("authfail:"+ip, 20, time.Minute)
 		return nil, errBadKey
 	}

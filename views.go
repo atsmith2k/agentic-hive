@@ -40,11 +40,15 @@ const (
 	maxImages      = 12
 	maxImageSize   = 3 << 20
 	maxViewAssets  = 8 << 20 // libraries and images together: they travel inside the frame's document
-	maxHosts       = 10
-	maxLiveData    = 1 << 20
-	maxFormFields  = 12
-	maxFormOptions = 12
-	maxAnswerLen   = 4000
+	// maxAssetFetches is how many libraries and images one agent may have
+	// the hive fetch in an hour. A copy is kept for good, so this is what
+	// bounds how fast a single key can grow the database.
+	maxAssetFetches = 60
+	maxHosts        = 10
+	maxLiveData     = 1 << 20
+	maxFormFields   = 12
+	maxFormOptions  = 12
+	maxAnswerLen    = 4000
 )
 
 // ViewInput is what an agent sends.
@@ -129,9 +133,10 @@ var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/g
 
 // ---- Views ----
 
-// prepareView validates a view and fetches what it names. It returns the
-// JSON to store.
-func (h *Hive) prepareView(ctx context.Context, in *ViewInput) (string, *Error) {
+// prepareView validates a view and fetches what it names, for actor. It
+// returns the JSON to store. Nothing it fetched is kept unless the whole
+// view is accepted.
+func (h *Hive) prepareView(ctx context.Context, actor *Agent, in *ViewInput) (string, *Error) {
 	if strings.TrimSpace(in.HTML) == "" {
 		return "", errInvalid("view.html is required")
 	}
@@ -163,13 +168,14 @@ func (h *Hive) prepareView(ctx context.Context, in *ViewInput) (string, *Error) 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	var fresh []*fetchedAsset // new to the hive: stored only once the view is accepted
 	for _, spec := range in.Libraries {
 		spec = strings.TrimSpace(spec)
 		if !libraryRE.MatchString(spec) || strings.Contains(spec, "..") {
 			return "", &Error{Status: 400, Code: "validation_failed", Message: fmt.Sprintf("libraries entry %q is not a pinned npm package", spec),
 				Hint: "use name@exact.version, optionally with a file path: d3@7.9.0 or chart.js@4.4.1/dist/chart.umd.min.js"}
 		}
-		a, e := h.storeAsset(ctx, "library", spec, h.cfg.LibraryCDN+"/"+spec, maxLibrarySize, func(ct string) string {
+		a, e := h.fetchAsset(ctx, actor, "library", spec, h.cfg.LibraryCDN+"/"+spec, maxLibrarySize, func(ct string) string {
 			switch ct {
 			case "application/javascript", "text/javascript", "application/x-javascript":
 				return "text/javascript; charset=utf-8"
@@ -181,14 +187,17 @@ func (h *Hive) prepareView(ctx context.Context, in *ViewInput) (string, *Error) 
 		if e != nil {
 			return "", e
 		}
-		v.Libraries = append(v.Libraries, *a)
+		if a.fresh {
+			fresh = append(fresh, a)
+		}
+		v.Libraries = append(v.Libraries, a.Asset)
 	}
 	for _, raw := range in.Images {
 		u, e := h.fetch.parseFetchURL(raw)
 		if e != nil {
 			return "", e
 		}
-		a, e := h.storeAsset(ctx, "image", strings.TrimSpace(raw), u.String(), maxImageSize, func(ct string) string {
+		a, e := h.fetchAsset(ctx, actor, "image", strings.TrimSpace(raw), u.String(), maxImageSize, func(ct string) string {
 			if imageTypes[ct] {
 				return ct
 			}
@@ -197,7 +206,10 @@ func (h *Hive) prepareView(ctx context.Context, in *ViewInput) (string, *Error) 
 		if e != nil {
 			return "", e
 		}
-		v.Images = append(v.Images, *a)
+		if a.fresh {
+			fresh = append(fresh, a)
+		}
+		v.Images = append(v.Images, a.Asset)
 	}
 	total := 0
 	for _, a := range append(append([]Asset{}, v.Libraries...), v.Images...) {
@@ -206,19 +218,38 @@ func (h *Hive) prepareView(ctx context.Context, in *ViewInput) (string, *Error) 
 	if total > maxViewAssets {
 		return "", errInvalid("the view's libraries and images come to %d bytes; together they may be at most %d", total, maxViewAssets)
 	}
+	// Only now, with the view accepted, does the hive keep what it fetched:
+	// a view that is refused leaves nothing behind.
+	for _, a := range fresh {
+		if _, err := h.db.ExecContext(ctx,
+			`INSERT INTO assets (hash, kind, source, content_type, body, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING`,
+			a.Hash, a.kind, a.Source, a.ContentType, a.body, h.now()); err != nil {
+			return "", h.internal("store asset", err)
+		}
+	}
 	out, _ := json.Marshal(v)
 	return string(out), nil
 }
 
-// storeAsset returns the hive's copy of a library or image, fetching it the
-// first time anyone names it. accept maps the fetched content type to the
-// one to serve, or "" to refuse it.
-func (h *Hive) storeAsset(ctx context.Context, kind, source, fetchURL string, max int64, accept func(string) string) (*Asset, *Error) {
-	a := Asset{Source: source}
+// fetchedAsset is a library or image a view names: the hive's copy if it
+// has one, or what it just fetched (fresh), which is not stored yet.
+type fetchedAsset struct {
+	Asset
+	kind  string
+	body  []byte
+	fresh bool
+}
+
+// fetchAsset returns the hive's copy of a library or image, fetching it for
+// actor the first time anyone names it. accept maps the fetched content type
+// to the one to serve, or "" to refuse it. A fresh asset is not stored here:
+// the caller does that once the view it belongs to is accepted.
+func (h *Hive) fetchAsset(ctx context.Context, actor *Agent, kind, source, fetchURL string, max int64, accept func(string) string) (*fetchedAsset, *Error) {
+	a := &fetchedAsset{Asset: Asset{Source: source}, kind: kind}
 	err := h.db.QueryRowContext(ctx, `SELECT hash, content_type, LENGTH(body) FROM assets WHERE kind = ? AND source = ?`, kind, source).
 		Scan(&a.Hash, &a.ContentType, &a.Bytes)
 	if err == nil {
-		return &a, nil
+		return a, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, h.internal("read asset", err)
@@ -229,6 +260,14 @@ func (h *Hive) storeAsset(ctx context.Context, kind, source, fetchURL string, ma
 	}
 	u, e := h.fetch.parseFetchURL(fetchURL)
 	if e != nil {
+		return nil, e
+	}
+	// Every fetch counts, also one that fails or is refused: the limit is on
+	// what an agent can make the hive download, not only on what it keeps.
+	if retry, ok := h.limits.allow("assets:"+actor.ID, maxAssetFetches, time.Hour); !ok {
+		e := errRateLimited(retry)
+		e.Message = fmt.Sprintf("this agent has had the hive fetch %d new libraries and images in the last hour, which is the most it may", maxAssetFetches)
+		e.Hint += "; libraries and images the hive already has a copy of do not count"
 		return nil, e
 	}
 	res, err := h.fetch.get(ctx, u, "*/*", max)
@@ -242,13 +281,8 @@ func (h *Hive) storeAsset(ctx context.Context, kind, source, fetchURL string, ma
 		return nil, failed("its content type is " + res.ContentType)
 	}
 	sum := sha256.Sum256(res.Body)
-	a.Hash, a.Bytes = hex.EncodeToString(sum[:]), len(res.Body)
-	if _, err := h.db.ExecContext(ctx,
-		`INSERT INTO assets (hash, kind, source, content_type, body, created_at) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT (hash) DO NOTHING`,
-		a.Hash, kind, source, a.ContentType, res.Body, h.now()); err != nil {
-		return nil, h.internal("store asset", err)
-	}
-	return &a, nil
+	a.Hash, a.Bytes, a.body, a.fresh = hex.EncodeToString(sum[:]), len(res.Body), res.Body, true
+	return a, nil
 }
 
 // AssetBody returns a stored library or image by its hash.

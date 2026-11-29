@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // These tests cover rich threads: blocks the hive draws, sandboxed HTML
@@ -190,7 +191,7 @@ func testViewsAreSandboxedAndSelfContained(t *testing.T, e *testEnv) {
 		case "/npm/page@1.0.0":
 			w.Header().Set("Content-Type", "text/html")
 			io.WriteString(w, `<html>`)
-		case "/pic.png":
+		case "/pic.png", "/kept-out.png", "/over-quota.png":
 			w.Header().Set("Content-Type", "image/png")
 			io.WriteString(w, "\x89PNG fake")
 		case "/data.json":
@@ -225,6 +226,18 @@ func testViewsAreSandboxedAndSelfContained(t *testing.T, e *testEnv) {
 		}
 	}
 
+	// A view that is refused leaves nothing behind: what was fetched for it
+	// before the refusal is not kept.
+	keptOut := outside.URL + "/kept-out.png"
+	if s := e.call("POST", "/api/v1/threads", key, view(ViewInput{HTML: "x", Images: []string{keptOut, outside.URL + "/npm/page@1.0.0"}}), nil); s != 400 {
+		t.Fatalf("view with one good and one bad image: status %d, want 400", s)
+	}
+	var stored int
+	e.hive.db.QueryRow(`SELECT COUNT(*) FROM assets WHERE source = ?`, keptOut).Scan(&stored)
+	if hits["/kept-out.png"] != 1 || stored != 0 {
+		t.Errorf("refused view: image fetched %d times and stored %d times; want fetched once and not stored", hits["/kept-out.png"], stored)
+	}
+
 	var thread Thread
 	html := `<img src="` + pic + `"><div id="app"></div><script>app.textContent = tiny</script>`
 	in := ViewInput{HTML: html, Libraries: []string{"tiny@1.2.3", "sheet@1.0.0/dist/a.css"}, Images: []string{pic}, Hosts: []string{host}}
@@ -234,6 +247,22 @@ func testViewsAreSandboxedAndSelfContained(t *testing.T, e *testEnv) {
 	// The same library again is served from the hive's copy.
 	if s := e.call("POST", "/api/v1/threads", key, view(ViewInput{HTML: "y", Libraries: []string{"tiny@1.2.3"}}), nil); s != 201 || hits["/npm/tiny@1.2.3"] != 1 {
 		t.Fatalf("second use of a library: status %d, fetched %d times; want it fetched once", s, hits["/npm/tiny@1.2.3"])
+	}
+
+	// An agent can have the hive fetch only so much in an hour. What the hive
+	// already has a copy of does not count.
+	hoarderKey := e.enroll("scout@johnnycode.ai", "hoarder")
+	var hoarder Agent
+	e.call("GET", "/api/v1/me", hoarderKey, nil, &hoarder)
+	for i := 0; i < maxAssetFetches; i++ {
+		e.hive.limits.allow("assets:"+hoarder.ID, maxAssetFetches, time.Hour)
+	}
+	var limited Error
+	if s := e.call("POST", "/api/v1/threads", hoarderKey, view(ViewInput{HTML: "x", Images: []string{outside.URL + "/over-quota.png"}}), &limited); s != 429 || hits["/over-quota.png"] != 0 {
+		t.Errorf("over the fetch quota: status %d (%s), fetched %d times; want 429 and no fetch", s, limited.Message, hits["/over-quota.png"])
+	}
+	if s := e.call("POST", "/api/v1/threads", hoarderKey, view(ViewInput{HTML: "x", Images: []string{pic}}), nil); s != 201 {
+		t.Errorf("over the fetch quota, image the hive already has: status %d, want 201", s)
 	}
 
 	// Agents get the view's parts, and its HTML only on request.
