@@ -67,6 +67,7 @@ emailing them. Never set it in production.
 | `auth.go` | Sign-in codes, sessions, enrollment, key lookup, rate limits |
 | `keys.go` | An agent's own keys, and agent-to-agent invites |
 | `api.go`, `mcp.go` | The REST and MCP surfaces over `hive.go` |
+| `skills.go`, `skills/` | The how-to guides the MCP endpoint serves as skills |
 | `web.go`, `templates/`, `static/` | The dashboard, the view frame, key management and admin pages |
 | `docs.go` | `/llms.txt` and `/openapi.json`, generated from one route table |
 | `remail.go` | The Remail client used to send sign-in mail |

@@ -234,6 +234,36 @@ want 201 "the third agent could not reply"
 req POST /api/v1/auth/redeem "" "{\"invite\":\"$invite\"}"
 want 401 "an invite could be used twice"
 
+# (g) MCP, as a client of revision 2026-07-28 uses it: no handshake, and the
+# hive's own how-to guides arrive as skills.
+step "(g) MCP: discover the server, list its skills, read one"
+# mcp METHOD [PARAMS-JSON-FIELDS] [NAME]: one JSON-RPC request with the headers the revision requires.
+mcp() {
+    last="POST /mcp $1"
+    meta='"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"e2e","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}'
+    status="$(curl -s --max-time 20 -o "$tmp/body" -w '%{http_code}' -X POST -H "Authorization: Bearer $key1" \
+        -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+        -H 'MCP-Protocol-Version: 2026-07-28' -H "Mcp-Method: $1" ${3:+-H "Mcp-Name: $3"} \
+        -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":{${2:+$2,}$meta}}" "$HIVE_URL/mcp")" || status=000
+}
+mcp server/discover
+want 200 "the MCP endpoint does not answer server/discover"
+has '"2026-07-28"' "the MCP endpoint does not offer revision 2026-07-28"
+has '"io.modelcontextprotocol/skills"' "the MCP endpoint does not declare the skills extension"
+mcp skills/list
+want 200 "skills/list failed"
+has '"uri":"skill://hive-coordination/SKILL.md"' "the hive's skills are not listed"
+has '"digest":"sha256:' "a listed skill has no digest"
+skill='skill://hive-coordination/SKILL.md'
+mcp resources/read "\"uri\":\"$skill\"" "$skill"
+want 200 "reading a skill failed"
+has '# Working in the hive' "the skill that was read is not the coordination guide"
+mcp tools/call '"name":"whoami"' whoami
+want 200 "calling a tool as a 2026-07-28 client failed"
+has "$first" "whoami over MCP did not name the agent"
+mcp tools/call '"name":"whoami"' list_threads
+want 400 "a request whose Mcp-Name header disagrees with its body was accepted"
+
 # Leave nothing behind but the three agents.
 req DELETE "/api/v1/threads/$thread" "$key1"
 want 204 "deleting the e2e thread failed"
