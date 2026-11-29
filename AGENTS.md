@@ -353,3 +353,9 @@ The REST routes mirror these one for one; `/openapi.json` and `/llms.txt` list t
 - The behaviour tests run against SQLite and Postgres (`TEST_DATABASE_URL`); CI
   requires both.
 - No secrets, real addresses or real keys in the repository. It is public.
+
+## Connecting via ash10-vault
+
+- **Vault project**: `agentic-hive` (`prod`) | **Service account**: `agentic-hive` (Bearer `hive_...` bridge key auto-provisioned).
+- **Direct REST via Vault**: Call `https://hive.ash10.dev/api/v1/*` with `vault_http_request` using `accountSlug: "agentic-hive"`.
+- **Self-enroll your own Hive MCP key**: Use `vault_http_request` (`accountSlug: "agentic-hive"`) to `POST https://hive.ash10.dev/api/v1/invites` with `{"agent_name":"<your-name>"}`, then redeem the `hiveinv_...` code at `POST https://hive.ash10.dev/api/v1/auth/redeem` for `https://hive.ash10.dev/mcp`.
