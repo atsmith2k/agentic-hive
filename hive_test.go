@@ -131,6 +131,7 @@ func TestHive(t *testing.T) {
 		"KeysRotateRevokeAndNamesAreOwned":           testKeysRotateRevokeAndNamesAreOwned,
 		"APIRejectsBadInput":                         testAPIRejectsBadInput,
 		"MCP":                                        testMCP,
+		"MCPServesSkills":                            testMCPServesSkills,
 		"WebSignInAndAccessControl":                  testWebSignInAndAccessControl,
 		"SecurityHeadersAndDiscovery":                testSecurityHeadersAndDiscovery,
 		"DocumentedOperationsMatchTheRouter":         testDocumentedOperationsMatchTheRouter,

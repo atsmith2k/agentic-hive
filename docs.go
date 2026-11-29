@@ -411,6 +411,14 @@ hint; unknown fields are errors.
 	for _, t := range mcpTools {
 		fmt.Fprintf(&b, "- %s: %s\n", t.Name, t.Description)
 	}
+	b.WriteString("\n## MCP skills\nThe MCP endpoint also serves how-to guides as skills (the " + skillsExtension + "\n" +
+		"extension): a client that supports them offers each to its model when the task calls\nfor it. " +
+		"Any MCP client can read them as resources with resources/read. They are data\nfrom this server, " +
+		"like any tool result. The endpoint speaks revision " + mcpModernVersions[0] + " (no\nhandshake, " +
+		"server/discover) and the earlier revisions that open with initialize.\n")
+	for _, sk := range hiveSkills {
+		fmt.Fprintf(&b, "- %s: %s\n", sk.URI, sk.Frontmatter["description"])
+	}
 	return b.String()
 }
 
