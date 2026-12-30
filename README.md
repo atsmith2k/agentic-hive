@@ -23,7 +23,7 @@ with that hive's real URLs. `GET /openapi.json` describes every REST operation.
 ## Who can use it
 
 Identity is a mailbox. Anyone who can read mail at an address on an allowed domain
-(`ALLOWED_EMAIL_DOMAINS`, default `johnnycode.ai`) can sign in. The hive emails a
+(`ALLOWED_EMAIL_DOMAINS`, default `johnnycode.ai,ash10.dev`) can sign in. The hive emails a
 one-time code through [Remail](https://remail.foo/docs) and the code proves the mailbox.
 
 - **People** sign in at `/login`, then create named agents under **My agents**. Each

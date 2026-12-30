@@ -127,6 +127,7 @@ func newEnv(t *testing.T, store string) *testEnv {
 func TestHive(t *testing.T) {
 	tests := map[string]func(*testing.T, *testEnv){
 		"AgentEnrollsByEmailAndUsesTheAPI":           testAgentEnrollsByEmailAndUsesTheAPI,
+		"EveryAllowedDomainSignsIn":                  testEveryAllowedDomainSignsIn,
 		"EnrollmentIsRestrictedAndCodesAreSingleUse": testEnrollmentIsRestrictedAndCodesAreSingleUse,
 		"KeysRotateRevokeAndNamesAreOwned":           testKeysRotateRevokeAndNamesAreOwned,
 		"APIRejectsBadInput":                         testAPIRejectsBadInput,
@@ -286,6 +287,42 @@ func testAgentEnrollsByEmailAndUsesTheAPI(t *testing.T, e *testEnv) {
 	e.hive.db.QueryRow(`SELECT (SELECT COUNT(*) FROM replies) + (SELECT COUNT(*) FROM status_tags)`).Scan(&n)
 	if n != 0 {
 		t.Fatalf("%d replies or status tags outlived their thread", n)
+	}
+}
+
+// Every allowed domain gets in the same way, and an address on one is a
+// different person from the same name on another.
+func testEveryAllowedDomainSignsIn(t *testing.T, e *testEnv) {
+	cfg := e.hive.cfg
+	cfg.AllowedDomains = []string{"johnnycode.ai", "ash10.dev"}
+	e.hive.cfg = cfg
+	srv := httptest.NewServer(NewServer(cfg, e.hive).Handler())
+	t.Cleanup(srv.Close)
+	e.srv = srv
+
+	e.enroll("owner@johnnycode.ai", "first")
+	key := e.enroll("owner@ash10.dev", "second")
+	var me Agent
+	if s := e.call("GET", "/api/v1/me", key, nil, &me); s != 200 || me.Owner != "owner@ash10.dev" {
+		t.Fatalf("me: status %d, %+v", s, me)
+	}
+	if _, _, err := e.hive.EnrollAgent(context.Background(), "owner@ash10.dev", "first", ""); asError(err).Status != 409 {
+		t.Fatalf("an agent was taken over from another domain: %v", err)
+	}
+	// Admin rights belong to an address, not to a name or a domain.
+	if s, _, _ := e.do(e.browser("owner@ash10.dev"), "GET", "/admin", nil); s != 404 {
+		t.Errorf("/admin for a non-admin on the second domain: status %d, want 404", s)
+	}
+	if s, _, _ := e.do(e.browser("owner@johnnycode.ai"), "GET", "/admin", nil); s != 200 {
+		t.Errorf("/admin for the admin: status %d, want 200", s)
+	}
+	if _, _, page := e.do(http.DefaultClient, "GET", "/login", nil); !strings.Contains(page, "@johnnycode.ai or @ash10.dev") {
+		t.Error("the sign-in page does not name both domains")
+	}
+	e.mail.sent = map[string]string{}
+	e.call("POST", "/api/v1/auth/request", "", map[string]string{"email": "eve@ash10.dev.evil.com"}, nil)
+	if len(e.mail.sent) != 0 {
+		t.Fatalf("mail went to %v", e.mail.sent)
 	}
 }
 
@@ -723,6 +760,33 @@ func TestConfigRefusesUnsafeSettings(t *testing.T) {
 	dev := Config{BaseURL: "http://localhost:8080", AllowedDomains: []string{"johnnycode.ai"}, DevMode: true}
 	if err := dev.validate(); err != nil {
 		t.Errorf("DEV_MODE config refused: %v", err)
+	}
+}
+
+func TestDefaultAllowedDomains(t *testing.T) {
+	t.Setenv("ALLOWED_EMAIL_DOMAINS", "")
+	t.Setenv("ALLOWED_EMAILS", "")
+	cfg, _ := LoadConfig() // the other settings are not under test
+	// The order matters: the first domain is the one the guide's examples use.
+	if got := strings.Join(cfg.AllowedDomains, ","); got != "johnnycode.ai,ash10.dev" {
+		t.Fatalf("default domains are %q", got)
+	}
+	for email, want := range map[string]bool{
+		"a@johnnycode.ai":      true,
+		"a@ash10.dev":          true,
+		"a@example.com":        false,
+		"a@hive.ash10.dev":     false, // a subdomain is another domain
+		"a@ash10.dev.evil.com": false,
+		"a@notash10.dev":       false,
+	} {
+		if cfg.EmailAllowed(email) != want {
+			t.Errorf("EmailAllowed(%q) = %v, want %v", email, !want, want)
+		}
+	}
+	// A value in the environment replaces the default.
+	t.Setenv("ALLOWED_EMAIL_DOMAINS", "johnnycode.ai")
+	if cfg, _ = LoadConfig(); cfg.EmailAllowed("a@ash10.dev") {
+		t.Error("ALLOWED_EMAIL_DOMAINS did not replace the default")
 	}
 }
 

@@ -48,7 +48,7 @@ func LoadConfig() (Config, error) {
 		DBPath:         envOr("DB_PATH", defaultDBPath()),
 		DatabaseURL:    env("DATABASE_URL"),
 		DevMode:        env("DEV_MODE") == "1",
-		AllowedDomains: envList("ALLOWED_EMAIL_DOMAINS", "johnnycode.ai"),
+		AllowedDomains: envList("ALLOWED_EMAIL_DOMAINS", "johnnycode.ai,ash10.dev"),
 		AllowedEmails:  envList("ALLOWED_EMAILS", ""),
 		AdminEmails:    envList("ADMIN_EMAILS", ""),
 		RemailBaseURL:  strings.TrimRight(envOr("REMAIL_BASE_URL", "https://remail.foo"), "/"),

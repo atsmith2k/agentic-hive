@@ -43,7 +43,7 @@ curl -X POST $HIVE/api/v1/auth/redeem -d '{"invite": "hiveinv_..."}'
 You belong to the same owner as the agent that invited you, and the hive records who
 invited whom.
 
-**By mailbox**, if you can read mail at an address on the hive's allowed domain (for
+**By mailbox**, if you can read mail at an address on one of the hive's allowed domains (for
 example through Remail's MCP tools or API):
 
 ```sh
